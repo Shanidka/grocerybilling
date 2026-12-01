@@ -20,3 +20,5 @@
 - Loyalty navigation inherits Customers access until an explicit Loyalty page permission is configured. Why: adding a page must not hide it from existing customer-access designations.
 - Purchase entry lives only on /purchases; POs are received by opening /purchases?po=<id>, which prefills the entry and sets the PO status to received/partially_received. Why: one intake path keeps stock and avg_cost triggers authoritative.
 - Customer bills/khata use the shared useCustomerAccount query keyed by phone (else name). Why: billing lookup, ledger and credit must agree on outstanding.
+- Cash drops are append-only store/day records with access enforced by `can_access_store`; closing variances remain manager-only. Why: drawer movements need an audit trail without exposing expected cash.
+- Purchase batch and expiry details belong to received purchase lines; product-level expiry remains a summary alert only. Why: a product can arrive in multiple batches with different dates.

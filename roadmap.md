@@ -25,3 +25,11 @@
 - [x] PO "Receive into stock" → purchase entry, marks received / partially received
 - [x] Billing phone lookup + inline quick-add
 - [x] Customer Bills and Khata ledger tabs (print / WhatsApp statement)
+
+## Comprehensive supermarket workflow upgrades
+- [ ] Dashboard: hourly sales, average basket, quick actions, leakage summary
+- [ ] Billing: F-key workflow, scale barcode prefixes 20/99, quiet phone save, returns
+- [ ] Purchases: supplier credit/due dates, duplicate invoice warning, margin guard, batch expiry
+- [ ] Products: inline prices, CSV import/export, thermal shelf labels
+- [ ] Day Book: thermal Z-report and auditable cash drops
+- [ ] Credit: UPI-linked WhatsApp reminder and printed settlement slip

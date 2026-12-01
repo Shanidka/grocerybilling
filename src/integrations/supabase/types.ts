@@ -147,6 +147,47 @@ export type Database = {
           },
         ]
       }
+      cash_drops: {
+        Row: {
+          amount: number
+          business_date: string
+          created_at: string
+          created_by: string
+          destination: string
+          id: string
+          notes: string | null
+          store_id: string
+        }
+        Insert: {
+          amount: number
+          business_date?: string
+          created_at?: string
+          created_by: string
+          destination?: string
+          id?: string
+          notes?: string | null
+          store_id: string
+        }
+        Update: {
+          amount?: number
+          business_date?: string
+          created_at?: string
+          created_by?: string
+          destination?: string
+          id?: string
+          notes?: string | null
+          store_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "cash_drops_store_id_fkey"
+            columns: ["store_id"]
+            isOneToOne: false
+            referencedRelation: "stores"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       categories: {
         Row: {
           created_at: string
@@ -747,33 +788,45 @@ export type Database = {
         Row: {
           created_at: string
           created_by: string
+          due_date: string | null
           id: string
           invoice_no: string | null
           notes: string | null
+          payment_status: string
+          purchased_on: string | null
           store_id: string | null
           supplier: string | null
+          supplier_id: string | null
           tax_total: number
           total: number
         }
         Insert: {
           created_at?: string
           created_by: string
+          due_date?: string | null
           id?: string
           invoice_no?: string | null
           notes?: string | null
+          payment_status?: string
+          purchased_on?: string | null
           store_id?: string | null
           supplier?: string | null
+          supplier_id?: string | null
           tax_total?: number
           total?: number
         }
         Update: {
           created_at?: string
           created_by?: string
+          due_date?: string | null
           id?: string
           invoice_no?: string | null
           notes?: string | null
+          payment_status?: string
+          purchased_on?: string | null
           store_id?: string | null
           supplier?: string | null
+          supplier_id?: string | null
           tax_total?: number
           total?: number
         }
@@ -785,13 +838,22 @@ export type Database = {
             referencedRelation: "stores"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "purchase_entries_supplier_id_fkey"
+            columns: ["supplier_id"]
+            isOneToOne: false
+            referencedRelation: "suppliers"
+            referencedColumns: ["id"]
+          },
         ]
       }
       purchase_items: {
         Row: {
+          batch_no: string | null
           cost: number
           created_at: string
           entry_id: string
+          expiry_date: string | null
           hsn: string | null
           id: string
           line_total: number
@@ -803,9 +865,11 @@ export type Database = {
           tax_pct: number
         }
         Insert: {
+          batch_no?: string | null
           cost?: number
           created_at?: string
           entry_id: string
+          expiry_date?: string | null
           hsn?: string | null
           id?: string
           line_total?: number
@@ -817,9 +881,11 @@ export type Database = {
           tax_pct?: number
         }
         Update: {
+          batch_no?: string | null
           cost?: number
           created_at?: string
           entry_id?: string
+          expiry_date?: string | null
           hsn?: string | null
           id?: string
           line_total?: number

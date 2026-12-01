@@ -43,6 +43,13 @@
       "when": 1793587536968,
       "tag": "0005_email_report_recipients",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796092203399,
+      "tag": "0006_comprehensive_workflow_fields",
+      "breakpoints": true
     }
   ]
 }
