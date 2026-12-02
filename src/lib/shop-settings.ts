@@ -26,16 +26,11 @@ export function useShopSettings() {
   });
 }
 
-/** Parse EAN-13 weight-embedded barcodes (common scale labels).
- *  Format: 2XXXXX-WWWWW-C, where:
- *   - first digit "2"
- *   - 5-digit PLU (we store the entire 6-digit prefix as the product barcode)
- *   - 5-digit weight in grams (or price × 100 in some regions)
- */
-export function parseScaleBarcode(code: string): { prefix: string; grams: number } | null {
-  if (!/^\d{13}$/.test(code) || code[0] !== "2") return null;
+/** Parse a 13-digit scale label: 20/99 + 5-digit PLU + 5-digit value + check digit. */
+export function parseScaleBarcode(code: string): { prefix: string; value: number } | null {
+  if (!/^\d{13}$/.test(code) || !(code.startsWith("20") || code.startsWith("99"))) return null;
   const prefix = code.slice(0, 7); // "2" + 6 digits — store full
-  const weight = parseInt(code.slice(7, 12), 10);
-  if (isNaN(weight) || weight <= 0) return null;
-  return { prefix, grams: weight };
+  const value = Number.parseInt(code.slice(7, 12), 10);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return { prefix, value };
 }

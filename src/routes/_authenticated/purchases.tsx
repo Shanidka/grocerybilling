@@ -16,6 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { inr } from "@/lib/format";
 import { calcTaxAmount, purchaseLineTotal } from "@/lib/purchase-tax";
+import { expiryMonthToDate, sellingPriceForMargin } from "@/lib/workflow-rules";
 import { Plus, Camera, Upload, Loader2, Truck, Trash2 } from "lucide-react";
 import { CameraScanner } from "@/components/camera-scanner";
 import { extractInvoice } from "@/lib/invoice-ocr.functions";
@@ -31,6 +32,7 @@ export const Route = createFileRoute("/_authenticated/purchases")({
 type PurchaseRow = {
   product_id: string; name: string; qty: string; cost: string;
   hsn: string; mrp: string; tax_pct: string; tax_amount: string; barcode: string;
+  batch_no: string; expiry_mm_yy: string;
 };
 
 /** Prefill coming from a purchase order's "Receive into stock" action. */
@@ -38,6 +40,7 @@ type PoPrefill = {
   poId: string;
   orderNo: string;
   supplier: string;
+  supplierId: string;
   invoice: string;
   items: PurchaseRow[];
   orderedQty: Record<string, number>; // key = product_id when present, else product name
@@ -55,7 +58,7 @@ export function PurchasesPage() {
     queryKey: ["inv-products", storeId],
     queryFn: async () => {
       const { data, error } = await supabase.from("products")
-        .select("id,name,unit,barcode,brand,purchase_price,selling_price,mrp,stock_qty,tax_pct,net_weight_g")
+      .select("id,name,unit,barcode,brand,purchase_price,avg_cost,selling_price,mrp,margin_pct,sold_by,expiry_date,stock_qty,tax_pct,net_weight_g")
         .eq("store_id", storeId).eq("is_active", true).order("name");
       if (error) throw error;
       return data ?? [];
@@ -119,9 +122,11 @@ export function PurchasesPage() {
           tax_pct: String(taxPct),
           tax_amount: String(calcTaxAmount(Number(it.qty) || 0, Number(it.unit_cost) || 0, taxPct)),
           barcode: p?.barcode ?? "",
+          batch_no: "",
+          expiry_mm_yy: "",
         };
       });
-      setPrefill({ poId: po.id, orderNo: po.order_no ?? "", supplier: po.supplier_name ?? "", invoice: po.order_no ?? "", items, orderedQty });
+      setPrefill({ poId: po.id, orderNo: po.order_no ?? "", supplier: po.supplier_name ?? "", supplierId: po.supplier_id ?? "", invoice: po.order_no ?? "", items, orderedQty });
       setOpen(true);
     }
     // Clear ?po= so a refresh doesn't reopen the intake
@@ -191,13 +196,17 @@ function PurchaseEntryDialog({ open, onOpenChange, prefill, suppliersList, produ
   onOpenChange: (v: boolean) => void;
   prefill: PoPrefill | null;
   suppliersList: { id: string; name: string }[];
-  products: { id: string; name: string; barcode: string | null; purchase_price: number; mrp: number; tax_pct: number }[];
+  products: { id: string; name: string; barcode: string | null; purchase_price: number; avg_cost: number | null; selling_price: number; mrp: number; margin_pct: number; sold_by: string; expiry_date: string | null; tax_pct: number }[];
   onSaved: (saved: { poId?: string; partial?: boolean; invoice: string; supplier: string; items: number; total: number }) => void;
 }) {
   const qc = useQueryClient();
   const storeId = useStoreId();
   const [supplier, setSupplier] = useState("");
+  const [supplierId, setSupplierId] = useState("");
   const [invoice, setInvoice] = useState("");
+  const [purchasedOn, setPurchasedOn] = useState(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()));
+  const [paymentStatus, setPaymentStatus] = useState<"paid" | "supplier_credit">("paid");
+  const [dueDate, setDueDate] = useState("");
   const [items, setItems] = useState<PurchaseRow[]>([]);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [newProductIdx, setNewProductIdx] = useState<number | null>(null);
@@ -209,10 +218,12 @@ function PurchaseEntryDialog({ open, onOpenChange, prefill, suppliersList, produ
     if (!open) return;
     if (prefill) {
       setSupplier(prefill.supplier);
+      setSupplierId(prefill.supplierId);
       setInvoice(prefill.invoice);
       setItems(prefill.items.map((r) => ({ ...r })));
     } else {
-      setSupplier(""); setInvoice(""); setItems([]);
+      setSupplier(""); setSupplierId(""); setInvoice(""); setItems([]); setPaymentStatus("paid"); setDueDate("");
+      setPurchasedOn(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()));
     }
   }, [open, prefill]);
 
@@ -271,15 +282,33 @@ function PurchaseEntryDialog({ open, onOpenChange, prefill, suppliersList, produ
     }
   };
 
-  const addRow = () => setItems((i) => [...i, { product_id: "", name: "", qty: "1", cost: "0", hsn: "", mrp: "", tax_pct: "", tax_amount: "0", barcode: "" }]);
+  const addRow = () => setItems((i) => [...i, { product_id: "", name: "", qty: "1", cost: "0", hsn: "", mrp: "", tax_pct: "", tax_amount: "0", barcode: "", batch_no: "", expiry_mm_yy: "" }]);
   const taxTotal = items.reduce((s, i) => s + (Number(i.tax_amount) || 0), 0);
   const total = items.reduce((s, i) => s + purchaseLineTotal(Number(i.qty), Number(i.cost), Number(i.tax_amount)), 0);
 
   const save = async () => {
     const rows = items.filter((i) => i.product_id && Number(i.qty) > 0);
     if (rows.length === 0) return toast.error("Add at least one item (or save unmatched lines as products first)");
+    if (!purchasedOn) return toast.error("Choose the purchase date");
+    if (paymentStatus === "supplier_credit" && !dueDate) return toast.error("Choose a due date for supplier credit");
+    if (rows.some((row) => row.expiry_mm_yy && !expiryMonthToDate(row.expiry_mm_yy))) return toast.error("Enter expiry as MM/YY, for example 08/27");
+    if (supplierId && invoice.trim()) {
+      const { data: duplicate, error: duplicateError } = await supabase.from("purchase_entries").select("id").eq("store_id", storeId).eq("supplier_id", supplierId).eq("invoice_no", invoice.trim()).limit(1).maybeSingle();
+      if (duplicateError) return toast.error(duplicateError.message);
+      if (duplicate && !window.confirm("This supplier invoice number was already entered. Save another copy anyway?")) return;
+    }
     const { data: userData } = await supabase.auth.getUser();
-    const { data: entry, error } = await supabase.from("purchase_entries").insert({ store_id: storeId, supplier, invoice_no: invoice, total, tax_total: taxTotal, created_by: userData.user!.id }).select().single();
+    if (!userData.user) return toast.error("Sign in again before recording a purchase");
+    let resolvedSupplierId = supplierId || null;
+    if (supplier.trim() && !resolvedSupplierId) {
+      const existingSupplier = await supabase.from("suppliers").select("id").eq("store_id", storeId).ilike("name", supplier.trim()).limit(1).maybeSingle();
+      if (existingSupplier.data?.id) resolvedSupplierId = existingSupplier.data.id;
+      else {
+        const createdSupplier = await supabase.from("suppliers").insert({ name: supplier.trim(), store_id: storeId }).select("id").maybeSingle();
+        if (createdSupplier.data?.id) resolvedSupplierId = createdSupplier.data.id;
+      }
+    }
+    const { data: entry, error } = await supabase.from("purchase_entries").insert({ store_id: storeId, supplier_id: resolvedSupplierId, supplier, invoice_no: invoice.trim() || null, purchased_on: purchasedOn, payment_status: paymentStatus, due_date: paymentStatus === "supplier_credit" ? dueDate : null, total, tax_total: taxTotal, created_by: userData.user.id }).select().single();
     if (error) return toast.error(error.message);
     const { error: e2 } = await supabase.from("purchase_items").insert(
       rows.map((r) => ({
@@ -290,13 +319,22 @@ function PurchaseEntryDialog({ open, onOpenChange, prefill, suppliersList, produ
         tax_pct: r.tax_pct ? Number(r.tax_pct) : 0,
         tax_amount: Number(r.tax_amount) || 0,
         line_total: purchaseLineTotal(Number(r.qty), Number(r.cost), Number(r.tax_amount)),
+        batch_no: r.batch_no.trim() || null,
+        expiry_date: r.expiry_mm_yy ? expiryMonthToDate(r.expiry_mm_yy) : null,
       }))
     );
     if (e2) return toast.error(e2.message);
 
+    for (const row of rows) {
+      const expiry = row.expiry_mm_yy ? expiryMonthToDate(row.expiry_mm_yy) : null;
+      const product = products.find((candidate) => candidate.id === row.product_id);
+      if (expiry && product && (!product.expiry_date || expiry < product.expiry_date)) {
+        await supabase.from("products").update({ expiry_date: expiry }).eq("id", product.id).eq("store_id", storeId);
+      }
+    }
+
     // Keep supplier directory in sync
     if (supplier.trim() && !suppliersList.some((s) => s.name.toLowerCase() === supplier.trim().toLowerCase())) {
-      await supabase.from("suppliers").insert({ name: supplier.trim(), store_id: storeId });
       qc.invalidateQueries({ queryKey: ["inv-suppliers"] });
       qc.invalidateQueries({ queryKey: ["suppliers"] });
     }
@@ -328,14 +366,23 @@ function PurchaseEntryDialog({ open, onOpenChange, prefill, suppliersList, produ
           <DialogTitle>{prefill ? `Receive into stock — PO ${prefill.orderNo}` : "Record purchase"}</DialogTitle>
         </DialogHeader>
         <div className="grid sm:grid-cols-2 gap-3">
-          <div>
-            <Label>Supplier</Label>
-            <Input value={supplier} onChange={(e) => setSupplier(e.target.value)} list="supplier-datalist" />
-            <datalist id="supplier-datalist">
-              {suppliersList.map((s) => <option key={s.id} value={s.name} />)}
-            </datalist>
+          <div><Label>Supplier</Label>
+            <Select value={supplierId || "manual"} onValueChange={(value) => {
+              if (value === "manual") { setSupplierId(""); setSupplier(""); return; }
+              const selected = suppliersList.find((candidate) => candidate.id === value);
+              setSupplierId(value); setSupplier(selected?.name ?? "");
+            }}>
+              <SelectTrigger><SelectValue placeholder="Choose supplier" /></SelectTrigger>
+              <SelectContent><SelectItem value="manual">New / unlisted supplier</SelectItem>{suppliersList.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}</SelectContent>
+            </Select>
+            {!supplierId && <Input className="mt-2" value={supplier} onChange={(e) => setSupplier(e.target.value)} placeholder="Supplier name" />}
           </div>
           <div><Label>Invoice No.</Label><Input value={invoice} onChange={(e) => setInvoice(e.target.value)} /></div>
+          <div><Label>Purchase date</Label><Input type="date" value={purchasedOn} onChange={(e) => setPurchasedOn(e.target.value)} /></div>
+          <div><Label>Payment status</Label><Select value={paymentStatus} onValueChange={(value) => setPaymentStatus(value as "paid" | "supplier_credit")}>
+            <SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="paid">Paid</SelectItem><SelectItem value="supplier_credit">Supplier credit</SelectItem></SelectContent>
+          </Select></div>
+          {paymentStatus === "supplier_credit" && <div><Label>Due date</Label><Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></div>}
         </div>
         <div className="rounded-md border border-dashed p-3 flex items-center justify-between gap-3 bg-muted/30">
           <div className="text-xs text-muted-foreground">Auto-fill from invoice (photo, scan or PDF) — reads item, HSN, MRP, rate, tax and computes per-piece cost.</div>
@@ -369,6 +416,25 @@ function PurchaseEntryDialog({ open, onOpenChange, prefill, suppliersList, produ
                   <Input className="col-span-3" type="number" step="0.001" placeholder="Qty" value={it.qty} onChange={(e) => patch(idx, { qty: e.target.value })} />
                   <Input className="col-span-3" type="number" step="0.01" placeholder="Cost / piece" value={it.cost} onChange={(e) => patch(idx, { cost: e.target.value })} />
                 </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <Input placeholder="Batch / lot number" value={it.batch_no} onChange={(e) => patch(idx, { batch_no: e.target.value })} />
+                  <Input placeholder="Expiry MM/YY" aria-label={`Expiry month and year for ${it.name || "product"}`} value={it.expiry_mm_yy} onChange={(e) => patch(idx, { expiry_mm_yy: e.target.value })} />
+                </div>
+                {(() => {
+                  const product = products.find((candidate) => candidate.id === it.product_id);
+                  const previousCost = Number(product?.avg_cost ?? product?.purchase_price ?? 0);
+                  const newCost = Number(it.cost) || 0;
+                  if (!product || product.sold_by === "weight" || newCost <= previousCost || previousCost <= 0) return null;
+                  const recommended = sellingPriceForMargin(newCost, Number(product.margin_pct) || 0);
+                  return <div className="flex items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/10 p-2 text-xs">
+                    <span>Cost rose from {inr(previousCost)}. Current selling price: {inr(product.selling_price)}.</span>
+                    <Button size="sm" variant="outline" onClick={async () => {
+                      const { error } = await supabase.from("products").update({ selling_price: recommended }).eq("id", product.id).eq("store_id", storeId);
+                      if (error) toast.error(error.message);
+                      else { toast.success(`Selling price updated to ${inr(recommended)}`); qc.invalidateQueries({ queryKey: ["inv-products"] }); qc.invalidateQueries({ queryKey: ["all-products"] }); }
+                    }}>Keep margin · {inr(recommended)}</Button>
+                  </div>;
+                })()}
                 <div className="grid grid-cols-12 gap-2">
                   <Input className="col-span-2" placeholder="HSN" value={it.hsn} onChange={(e) => patch(idx, { hsn: e.target.value })} />
                   <Input className="col-span-2" type="number" step="0.01" placeholder="MRP" value={it.mrp} onChange={(e) => patch(idx, { mrp: e.target.value })} />
