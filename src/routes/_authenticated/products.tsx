@@ -1,7 +1,7 @@
 import { pageMeta } from "@/lib/page-meta";
 import { createFileRoute } from "@tanstack/react-router";
 import { logActivity } from "@/lib/activity-log";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
@@ -14,11 +14,13 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ScannerPanel } from "@/components/camera-scanner";
 import { Package, Plus, Search, Sparkles, Loader2, Camera, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { lookupBarcode } from "@/lib/barcode-lookup.functions";
 import { inr } from "@/lib/format";
+import { parseCatalogCsv, toCatalogCsv } from "@/lib/workflow-rules";
 
 export const Route = createFileRoute("/_authenticated/products")({
   ssr: false,
@@ -52,6 +54,10 @@ function ProductsPage() {
   const [looking, setLooking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [autoFillEnabled, setAutoFillEnabled] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, { selling: string; mrp: string; min: string }>>({});
+  const [csvSummary, setCsvSummary] = useState<{ added: number; duplicate: number; invalid: number } | null>(null);
+  const csvRef = useRef<HTMLInputElement | null>(null);
   const lookupFn = useServerFn(lookupBarcode);
   const storeId = useStoreId();
 
@@ -178,6 +184,118 @@ function ProductsPage() {
     qc.invalidateQueries({ queryKey: ["all-products"] });
   };
 
+  const toggleSelected = (id: string, checked: boolean) => setSelectedIds((previous) => {
+    const next = new Set(previous);
+    if (checked) next.add(id); else next.delete(id);
+    return next;
+  });
+
+  const fieldValue = (p: ProductRow, field: "selling" | "mrp" | "min") => {
+    const draft = priceDrafts[p.id]?.[field];
+    if (draft !== undefined) return draft;
+    if (field === "selling") return String(p.sold_by === "weight" ? p.price_per_kg : p.selling_price);
+    if (field === "mrp") return String(p.mrp);
+    return String(p.min_qty);
+  };
+
+  const updateDraft = (p: ProductRow, field: "selling" | "mrp" | "min", value: string) => {
+    setPriceDrafts((previous) => ({
+      ...previous,
+      [p.id]: { selling: fieldValue(p, "selling"), mrp: fieldValue(p, "mrp"), min: fieldValue(p, "min"), ...previous[p.id], [field]: value },
+    }));
+  };
+
+  const saveInline = async (p: ProductRow, field: "selling" | "mrp" | "min") => {
+    const raw = fieldValue(p, field);
+    const value = Number(raw);
+    if (!raw.trim() || !Number.isFinite(value) || value < 0) {
+      toast.error("Enter a valid non-negative amount");
+      return;
+    }
+    const column = field === "selling" ? (p.sold_by === "weight" ? "price_per_kg" : "selling_price") : field === "mrp" ? "mrp" : "min_qty";
+    const previousValue = field === "selling" ? (p.sold_by === "weight" ? p.price_per_kg : p.selling_price) : field === "mrp" ? p.mrp : p.min_qty;
+    if (value === Number(previousValue)) return;
+    const { error } = await supabase.from("products").update({ [column]: value }).eq("id", p.id).eq("store_id", storeId);
+    if (error) return toast.error(error.message);
+    void logActivity("products", "update", `Changed ${field} for ${p.name} to ${value}`, { entityId: p.id, details: { field, value } });
+    toast.success(`${field === "min" ? "Minimum stock" : field === "selling" ? "Selling price" : "MRP"} updated`);
+    setPriceDrafts((previous) => { const next = { ...previous }; delete next[p.id]; return next; });
+    await qc.invalidateQueries({ queryKey: ["all-products"] });
+    await qc.invalidateQueries({ queryKey: ["billing-products"] });
+  };
+
+  const exportCsv = () => {
+    const columns = ["name", "barcode", "brand", "unit", "sold_by", "purchase_price", "selling_price", "price_per_kg", "mrp", "tax_pct", "stock_qty", "min_qty", "max_qty", "net_weight_g", "mfg_date", "expiry_date"];
+    const selected = (productsQ.data ?? []).filter((p) => selectedIds.size ? selectedIds.has(p.id) : filtered.some((item) => item.id === p.id));
+    const csv = toCatalogCsv(selected.map((p) => ({ ...p })), columns);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    link.download = "product-catalog.csv";
+    link.click();
+    URL.revokeObjectURL(link.href);
+  };
+
+  const importCsv = async (file: File) => {
+    const rows = parseCatalogCsv(await file.text());
+    const existing = new Set((productsQ.data ?? []).map((p) => (p.barcode ?? "").trim()).filter(Boolean));
+    const seen = new Set<string>();
+    const payloads: Array<Record<string, unknown>> = [];
+    let duplicate = 0;
+    let invalid = 0;
+    const numericKeys = ["purchase_price", "selling_price", "price_per_kg", "mrp", "tax_pct", "stock_qty", "min_qty", "max_qty", "net_weight_g", "margin_pct"];
+    for (const row of rows) {
+      const name = row.name?.trim();
+      const barcode = row.barcode?.trim() ?? "";
+      if (!name) { invalid += 1; continue; }
+      if (barcode && (existing.has(barcode) || seen.has(barcode))) { duplicate += 1; continue; }
+      const invalidNumber = numericKeys.some((key) => row[key] && (!Number.isFinite(Number(row[key])) || Number(row[key]) < 0));
+      if (invalidNumber) { invalid += 1; continue; }
+      if (barcode) seen.add(barcode);
+      payloads.push({
+        store_id: storeId, name, barcode: barcode || null, brand: row.brand || null,
+        unit: row.unit || "pcs", sold_by: row.sold_by === "weight" ? "weight" : "unit",
+        purchase_price: Number(row.purchase_price) || 0, selling_price: Number(row.selling_price) || 0,
+        price_per_kg: Number(row.price_per_kg) || 0, mrp: Number(row.mrp) || 0,
+        tax_pct: Number(row.tax_pct) || 0, stock_qty: Number(row.stock_qty) || 0,
+        min_qty: Number(row.min_qty) || 0, max_qty: Number(row.max_qty) || 0,
+        margin_pct: Number(row.margin_pct) || 0, net_weight_g: row.net_weight_g ? Number(row.net_weight_g) : null,
+        mfg_date: row.mfg_date || null, expiry_date: row.expiry_date || null, is_active: true,
+      });
+    }
+    let added = 0;
+    if (payloads.length) {
+      const { error } = await supabase.from("products").insert(payloads as never);
+      if (error) { toast.error(error.message); return; }
+      added = payloads.length;
+      await qc.invalidateQueries({ queryKey: ["all-products"] });
+      await qc.invalidateQueries({ queryKey: ["billing-products"] });
+    }
+    setCsvSummary({ added, duplicate, invalid });
+    toast.success(`Catalog import: ${added} added, ${duplicate} duplicate barcode(s), ${invalid} invalid row(s)`);
+  };
+
+  const printLabels = async (size: "50x25" | "38x25") => {
+    const selected = (productsQ.data ?? []).filter((p) => selectedIds.has(p.id) && p.barcode);
+    if (!selected.length) return toast.error("Select products with barcodes first");
+    const popup = window.open("", "_blank", "width=720,height=720");
+    if (!popup) return toast.error("Allow pop-ups to print labels");
+    const { default: JsBarcode } = await import("jsbarcode");
+    const width = size === "50x25" ? 50 : 38;
+    const labelRows = selected.map((p, index) => {
+      const safe = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char] ?? char));
+      const price = p.sold_by === "weight" ? `${inr(p.price_per_kg)}/kg` : inr(p.selling_price);
+      return `<section class="label"><div class="shop">Bazaar POS</div><div class="name">${safe(p.name)}</div><div class="weight">${p.net_weight_g ? `${Number(p.net_weight_g)} g` : ""}</div><div class="prices">MRP ${inr(p.mrp)} · Our price ${price}</div><svg id="barcode-${index}"></svg></section>`;
+    }).join("");
+    popup.document.write(`<!doctype html><html><head><title>Product labels</title><style>@page{size:auto;margin:0}*{box-sizing:border-box}body{margin:0;font:7pt Arial,sans-serif;color:#111}.label{width:${width}mm;height:25mm;padding:1mm 1.5mm;overflow:hidden;border-bottom:1px dashed #aaa;page-break-after:always;display:flex;flex-direction:column;align-items:center;justify-content:center}.shop{font-size:6pt;font-weight:bold}.name{font-size:8pt;font-weight:bold;max-width:100%;white-space:nowrap;overflow:hidden}.weight{font-size:6pt}.prices{font-size:6pt;white-space:nowrap}svg{max-width:100%;height:auto}.label:last-child{page-break-after:auto}</style></head><body>${labelRows}</body></html>`);
+    popup.document.close();
+    selected.forEach((product, index) => {
+      const svg = popup.document.getElementById(`barcode-${index}`);
+      if (svg) JsBarcode(svg, product.barcode ?? "", { format: "CODE128", width: 1, height: 22, displayValue: true, fontSize: 8, margin: 0 });
+    });
+    popup.focus();
+    window.setTimeout(() => popup.print(), 250);
+  };
+
   return (
     <div className="p-4 lg:p-6 space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-3">
@@ -186,8 +304,17 @@ function ProductsPage() {
           <h1 className="text-2xl font-semibold tracking-tight">Products</h1>
           <Badge variant="secondary">{productsQ.data?.length ?? 0}</Badge>
         </div>
-        <Button onClick={openNew}><Plus className="size-4" /> Add product</Button>
+        <div className="flex gap-2 flex-wrap">
+          <input ref={csvRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importCsv(file); event.currentTarget.value = ""; }} />
+          <Button variant="outline" onClick={exportCsv}>Export CSV</Button>
+          <Button variant="outline" onClick={() => csvRef.current?.click()}>Import CSV</Button>
+          <Button variant="outline" disabled={!selectedIds.size} onClick={() => void printLabels("50x25")}>Labels 50×25</Button>
+          <Button variant="outline" disabled={!selectedIds.size} onClick={() => void printLabels("38x25")}>Labels 38×25</Button>
+          <Button onClick={openNew}><Plus className="size-4" /> Add product</Button>
+        </div>
       </div>
+
+      {csvSummary && <div role="status" className="text-sm rounded-md border p-3">Last import: {csvSummary.added} added · {csvSummary.duplicate} duplicate barcode(s) skipped · {csvSummary.invalid} invalid row(s) skipped.</div>}
 
       <Card className="p-3">
         <div className="relative">
@@ -201,6 +328,11 @@ function ProductsPage() {
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead><Checkbox aria-label="Select all visible products" checked={filtered.length > 0 && filtered.every((p) => selectedIds.has(p.id))} onCheckedChange={(checked) => setSelectedIds((previous) => {
+                  const next = new Set(previous);
+                  for (const product of filtered) { if (checked === true) next.add(product.id); else next.delete(product.id); }
+                  return next;
+                })} /></TableHead>
                 <TableHead>Name</TableHead>
                 <TableHead>Barcode</TableHead>
                 <TableHead>Sold by</TableHead>
@@ -209,6 +341,7 @@ function ProductsPage() {
                 <TableHead className="text-right">Price</TableHead>
                 <TableHead className="text-right">Stock</TableHead>
                 <TableHead className="text-right">Required</TableHead>
+                <TableHead className="text-right">Min stock</TableHead>
                 <TableHead></TableHead>
               </TableRow>
             </TableHeader>
@@ -217,6 +350,7 @@ function ProductsPage() {
                 const required = Math.max(0, Number(p.max_qty) - Number(p.stock_qty));
                 return (
                   <TableRow key={p.id} className={!p.is_active ? "opacity-50" : ""}>
+                    <TableCell><Checkbox aria-label={`Select ${p.name}`} checked={selectedIds.has(p.id)} onCheckedChange={(checked) => toggleSelected(p.id, checked === true)} /></TableCell>
                     <TableCell>
                       <div className="font-medium">{p.name}</div>
                       <div className="text-xs text-muted-foreground">{p.brand ?? "—"}</div>
@@ -226,10 +360,8 @@ function ProductsPage() {
                       {p.sold_by === "weight" ? <Badge variant="outline">per kg</Badge> : <Badge variant="outline">unit</Badge>}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{inr(p.purchase_price)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{inr(p.mrp)}</TableCell>
-                    <TableCell className="text-right tabular-nums font-medium">
-                      {p.sold_by === "weight" ? `${inr(p.price_per_kg)}/kg` : inr(p.selling_price)}
-                    </TableCell>
+                    <TableCell className="text-right"><Input aria-label={`MRP for ${p.name}`} type="number" min="0" step="0.01" className="w-24 ml-auto h-8 text-right" value={fieldValue(p, "mrp")} onChange={(event) => updateDraft(p, "mrp", event.target.value)} onBlur={() => void saveInline(p, "mrp")} onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()} /></TableCell>
+                    <TableCell className="text-right"><Input aria-label={`Selling price for ${p.name}`} type="number" min="0" step="0.01" className="w-28 ml-auto h-8 text-right font-medium" value={fieldValue(p, "selling")} onChange={(event) => updateDraft(p, "selling", event.target.value)} onBlur={() => void saveInline(p, "selling")} onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()} /></TableCell>
                     <TableCell className="text-right tabular-nums">
                       <span className={Number(p.stock_qty) <= Number(p.min_qty) && Number(p.min_qty) > 0 ? "text-destructive font-semibold" : ""}>
                         {Number(p.stock_qty)} {p.unit}
@@ -238,6 +370,7 @@ function ProductsPage() {
                     <TableCell className="text-right tabular-nums">
                       {required > 0 ? <span className="text-warning font-medium">{required} {p.unit}</span> : <span className="text-muted-foreground">—</span>}
                     </TableCell>
+                    <TableCell className="text-right"><Input aria-label={`Minimum stock for ${p.name}`} type="number" min="0" step="0.01" className="w-20 ml-auto h-8 text-right" value={fieldValue(p, "min")} onChange={(event) => updateDraft(p, "min", event.target.value)} onBlur={() => void saveInline(p, "min")} onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()} /></TableCell>
                     <TableCell className="text-right">
                       <Button size="icon" variant="ghost" onClick={() => openEdit(p)}><Pencil className="size-4" /></Button>
                       <Button size="icon" variant="ghost" className="text-destructive" onClick={() => remove(p)}><Trash2 className="size-4" /></Button>
@@ -246,7 +379,7 @@ function ProductsPage() {
                 );
               })}
               {filtered.length === 0 && (
-                <TableRow><TableCell colSpan={9} className="text-center text-muted-foreground py-10">No products yet.</TableCell></TableRow>
+                <TableRow><TableCell colSpan={11} className="text-center text-muted-foreground py-10">No products yet.</TableCell></TableRow>
               )}
             </TableBody>
           </Table>

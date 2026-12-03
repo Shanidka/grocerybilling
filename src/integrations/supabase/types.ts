@@ -27,6 +27,7 @@ export type Database = {
           store_id: string | null
           summary: string
         }
+        ComputedFields: never
         Insert: {
           action: string
           actor_id?: string | null
@@ -70,6 +71,7 @@ export type Database = {
           label: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           base_role?: string
           created_at?: string
@@ -105,6 +107,7 @@ export type Database = {
           store_id: string
           variance: number
         }
+        ComputedFields: never
         Insert: {
           business_date: string
           cash_collections: number
@@ -158,6 +161,7 @@ export type Database = {
           notes: string | null
           store_id: string
         }
+        ComputedFields: never
         Insert: {
           amount: number
           business_date?: string
@@ -194,6 +198,7 @@ export type Database = {
           id: string
           name: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -221,6 +226,7 @@ export type Database = {
           sale_id: string | null
           store_id: string | null
         }
+        ComputedFields: never
         Insert: {
           amount: number
           collected_at?: string
@@ -281,6 +287,7 @@ export type Database = {
           store_id: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           credit_days?: number
@@ -329,6 +336,7 @@ export type Database = {
           qty: number
           reason: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by: string
@@ -375,6 +383,7 @@ export type Database = {
           store_id: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           bluetooth_id?: string | null
           connection?: string
@@ -431,6 +440,7 @@ export type Database = {
           weekly: boolean
           yearly: boolean
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           daily?: boolean
@@ -469,6 +479,7 @@ export type Database = {
           store_id: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           amount?: number
           category: string
@@ -508,7 +519,7 @@ export type Database = {
       held_bills: {
         Row: {
           bill_discount: number
-          cart: Json
+          cart: NonNullable<Json>
           cashier_id: string
           created_at: string
           customer_name: string | null
@@ -517,9 +528,10 @@ export type Database = {
           label: string | null
           store_id: string | null
         }
+        ComputedFields: never
         Insert: {
           bill_discount?: number
-          cart: Json
+          cart: NonNullable<Json>
           cashier_id: string
           created_at?: string
           customer_name?: string | null
@@ -530,7 +542,7 @@ export type Database = {
         }
         Update: {
           bill_discount?: number
-          cart?: Json
+          cart?: NonNullable<Json>
           cashier_id?: string
           created_at?: string
           customer_name?: string | null
@@ -561,6 +573,7 @@ export type Database = {
           sale_id: string | null
           store_id: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by?: string | null
@@ -619,6 +632,7 @@ export type Database = {
           restock: boolean
           sale_id: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by: string
@@ -687,6 +701,7 @@ export type Database = {
           unit: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           avg_cost?: number | null
           barcode?: string | null
@@ -768,6 +783,7 @@ export type Database = {
           phone: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           full_name?: string | null
@@ -800,6 +816,7 @@ export type Database = {
           tax_total: number
           total: number
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by: string
@@ -864,6 +881,7 @@ export type Database = {
           tax_amount: number
           tax_pct: number
         }
+        ComputedFields: never
         Insert: {
           batch_no?: string | null
           cost?: number
@@ -927,6 +945,7 @@ export type Database = {
           unit_cost: number
           weight_g: number | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -986,6 +1005,7 @@ export type Database = {
           supplier_name: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by?: string | null
@@ -1042,6 +1062,7 @@ export type Database = {
           role_key: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           allowed?: boolean
           created_at?: string
@@ -1082,6 +1103,7 @@ export type Database = {
           tax_pct: number
           unit_price: number
         }
+        ComputedFields: never
         Insert: {
           cost_at_sale?: number
           created_at?: string
@@ -1154,6 +1176,7 @@ export type Database = {
           subtotal: number
           tax_total: number
         }
+        ComputedFields: never
         Insert: {
           amount_card?: number
           amount_cash?: number
@@ -1238,6 +1261,7 @@ export type Database = {
           updated_at: string
           uploaded_by: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           doc_number?: string | null
@@ -1297,6 +1321,7 @@ export type Database = {
           updated_at: string
           upi_id: string | null
         }
+        ComputedFields: never
         Insert: {
           address?: string | null
           created_at?: string
@@ -1334,6 +1359,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           all_stores?: boolean
           store_ids?: string[]
@@ -1358,6 +1384,7 @@ export type Database = {
           product_id: string
           reason: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by: string
@@ -1400,6 +1427,7 @@ export type Database = {
           updated_at: string
           upi_id: string | null
         }
+        ComputedFields: never
         Insert: {
           address?: string | null
           billing_favourite_ids?: string[]
@@ -1441,6 +1469,7 @@ export type Database = {
           store_id: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           address?: string | null
           created_at?: string
@@ -1483,6 +1512,7 @@ export type Database = {
           role_key: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -1508,7 +1538,10 @@ export type Database = {
         Args: { _store: string; _uid: string }
         Returns: boolean
       }
-      cleanup_old_sales: { Args: never; Returns: undefined }
+      cleanup_old_sales: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
@@ -1517,8 +1550,8 @@ export type Database = {
         Returns: boolean
       }
       is_staff: { Args: { _user_id: string }; Returns: boolean }
-      next_bill_no: { Args: never; Returns: string }
-      next_po_no: { Args: never; Returns: string }
+      next_bill_no: { Args: Record<PropertyKey, never>; Returns: string }
+      next_po_no: { Args: Record<PropertyKey, never>; Returns: string }
       submit_cash_closing: {
         Args: {
           _counted: number

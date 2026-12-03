@@ -29,6 +29,7 @@ import { cashTender } from "@/lib/cash-tender";
 import { useCustomers } from "@/lib/customers";
 import { creditAvailable } from "@/lib/credit-rules";
 import { BillingCustomerLookup } from "@/components/billing-customer-lookup";
+import { calculateBillTotals, toggleReturnQuantity } from "@/lib/workflow-rules";
 
 
 export const Route = createFileRoute("/_authenticated/billing")({
@@ -89,6 +90,9 @@ function Billing() {
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const discountRef = useRef<HTMLInputElement | null>(null);
+  const lineQuantityRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const lastAddedLineRef = useRef<{ productId: string; unitPrice: number } | null>(null);
   const storeId = useStoreId();
 
   // Load products (cached for offline)
@@ -148,21 +152,13 @@ function Billing() {
   }, [products, search]);
 
   const totals = useMemo(() => {
-    const subtotal = cart.reduce((s, l) => s + l.unit_price * l.qty, 0);
-    const lineDisc = cart.reduce((s, l) => s + l.discount, 0);
-    const taxableBase = cart.reduce((s, l) => s + Math.max(0, l.unit_price * l.qty - l.discount), 0);
-    const taxTotal = cart.reduce((s, l) => {
-      const base = Math.max(0, l.unit_price * l.qty - l.discount);
-      return s + base * (l.tax_pct / 100);
-    }, 0);
-    const billDisc = Math.min(billDiscount, taxableBase + taxTotal);
-    const grand = Math.max(0, taxableBase + taxTotal - billDisc);
-    return { subtotal, lineDisc, taxTotal, billDisc, grand };
+    return calculateBillTotals(cart, billDiscount);
   }, [cart, billDiscount]);
 
   const addProduct = (p: Product, qty = 1, unitPriceOverride?: number) => {
     const isWeight = p.sold_by === "weight";
     const unit_price = unitPriceOverride ?? (isWeight ? Number(p.price_per_kg) : Number(p.selling_price));
+    lastAddedLineRef.current = { productId: p.id, unitPrice: unit_price };
     setCart((c) => {
       const i = c.findIndex((l) => l.product_id === p.id && l.unit_price === unit_price);
       if (i >= 0 && !isWeight) {
@@ -186,18 +182,30 @@ function Billing() {
     // 1) Try scale-embedded EAN-13 (price/weight label)
     const scale = parseScaleBarcode(code);
     if (scale) {
-      const p = products.find((x) => x.barcode === scale.prefix || x.barcode?.startsWith(scale.prefix.slice(0, 7)));
+      const matches = products.filter((x) => x.barcode === scale.prefix || x.barcode?.startsWith(scale.prefix));
+      if (matches.length > 1) {
+        setMatchPick(matches);
+        setMatchPickScale(scale.value);
+        return;
+      }
+      const p = matches[0];
       if (p) {
-        const kg = scale.grams / 1000;
-        addProduct(p, kg);
-        toast.success(`Added ${p.name} (${kg.toFixed(3)} kg)`);
+        if (p.sold_by === "weight") {
+          const kg = scale.value / 1000;
+          addProduct(p, kg);
+          toast.success(`Added ${p.name} (${kg.toFixed(3)} kg)`);
+        } else {
+          const amount = scale.value / 100;
+          addProduct(p, 1, amount);
+          toast.success(`Added ${p.name} at ${inr(amount)}`);
+        }
         return;
       }
     }
     // 2) Exact barcode match — same barcode can exist on multiple rows (different MRP/price)
     const matches = products.filter((x) => x.barcode === code);
     if (matches.length === 0) { toast.error(`No product for ${code}`); return; }
-    if (matches.length > 1) { setMatchPick(matches); return; }
+    if (matches.length > 1) { setMatchPick(matches); setMatchPickScale(null); return; }
     addProduct(matches[0]);
     toast.success(`Added ${matches[0].name}`);
   };
@@ -258,6 +266,7 @@ function Billing() {
 
   // Offline bill queue — auto-sync when connectivity returns
   const [pending, setPending] = useState(0);
+  const [matchPickScale, setMatchPickScale] = useState<number | null>(null);
   useEffect(() => {
     const refresh = () => setPending(pendingCount());
     refresh();
@@ -275,12 +284,22 @@ function Billing() {
     return () => { window.removeEventListener("online", run); clearInterval(iv); };
   }, [qc]);
 
-  // Keyboard: F2 scan, F4 hold, F8 pay
+  // Counter shortcuts: F1 search, F2 quantity, F4 hold, F5 recall, F8 discount, F9 cash.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "F2") { e.preventDefault(); setScanOpen(true); }
+      if (e.key === "F1") { e.preventDefault(); searchRef.current?.focus(); }
+      else if (e.key === "F2") {
+        e.preventDefault();
+        const last = lastAddedLineRef.current;
+        if (!last) return;
+        const index = cart.findIndex((line) => line.product_id === last.productId && line.unit_price === last.unitPrice);
+        lineQuantityRefs.current[index]?.focus();
+        lineQuantityRefs.current[index]?.select();
+      }
       else if (e.key === "F4") { e.preventDefault(); holdBill(); }
-      else if (e.key === "F8") { e.preventDefault(); if (cart.length) setPaymentOpen(true); }
+      else if (e.key === "F5") { e.preventDefault(); setRecallOpen(true); }
+      else if (e.key === "F8") { e.preventDefault(); discountRef.current?.focus(); discountRef.current?.select(); }
+      else if (e.key === "F9") { e.preventDefault(); if (cart.length) setPaymentOpen(true); }
       else if (e.key === "/" && document.activeElement?.tagName !== "INPUT") {
         e.preventDefault(); searchRef.current?.focus();
       }
@@ -296,7 +315,7 @@ function Billing() {
           <div className="text-lg font-semibold tracking-tight flex items-center gap-2">
             <ShoppingCart className="size-5 text-primary" /> Billing
           </div>
-          <div className="text-xs text-muted-foreground">F2 scan · F4 hold · F8 pay · / search</div>
+          <div className="text-xs text-muted-foreground">F1 search · F2 quantity · F4 hold · F5 recall · F8 discount · F9 pay · Enter print</div>
         </div>
         <div className="flex gap-2 items-center">
           {pending > 0 && (
@@ -421,25 +440,29 @@ function Billing() {
                         </Button>
                         <div className="relative">
                           <Input
-                            type="number" min={0} step={l.sold_by === "weight" ? 0.001 : 1} value={l.qty}
-                            onChange={(e) => updateLine(i, { qty: Math.max(0, Number(e.target.value) || 0) })}
+                            ref={(element) => { lineQuantityRefs.current[i] = element; }}
+                            type="number" min={l.qty < 0 ? "-999999" : "0"} step={l.sold_by === "weight" ? 0.001 : 1} value={Math.abs(l.qty)}
+                            onChange={(e) => updateLine(i, { qty: (l.qty < 0 ? -1 : 1) * Math.max(0, Number(e.target.value) || 0) })}
                             className="w-20 h-8 text-center pr-6"
                           />
                           {l.sold_by === "weight" && <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground">kg</span>}
                         </div>
-                        <Button size="icon" variant="outline" className="size-8" onClick={() => updateLine(i, { qty: l.qty + (l.sold_by === "weight" ? 0.1 : 1) })}>
+                        <Button size="icon" variant="outline" className="size-8" onClick={() => updateLine(i, { qty: l.qty + (l.qty < 0 ? -1 : 1) * (l.sold_by === "weight" ? 0.1 : 1) })}>
                           <Plus className="size-3" />
                         </Button>
                       </div>
                       <div className="w-24 text-right">
-                        <div className="font-semibold tabular-nums">{inr(l.unit_price * l.qty - l.discount)}</div>
+                        <div className="font-semibold tabular-nums">{inr(l.unit_price * l.qty - (l.qty < 0 ? 0 : l.discount))}</div>
                         <Input
-                          type="number" min={0} value={l.discount || ""}
+                          type="number" min={0} value={l.qty < 0 ? "" : l.discount || ""} disabled={l.qty < 0}
                           onChange={(e) => updateLine(i, { discount: Math.max(0, Number(e.target.value) || 0) })}
                           placeholder="disc"
                           className="h-7 text-xs text-right mt-1"
                         />
                       </div>
+                      <Button type="button" size="sm" variant={l.qty < 0 ? "destructive" : "outline"} className="h-8 px-2" aria-pressed={l.qty < 0} onClick={() => updateLine(i, { qty: toggleReturnQuantity(l.qty), discount: 0 })}>
+                        {l.qty < 0 ? "Return" : "Customer return"}
+                      </Button>
                       <Button size="icon" variant="ghost" className="size-8 text-destructive" onClick={() => removeLine(i)}>
                         <Trash2 className="size-4" />
                       </Button>
@@ -474,6 +497,7 @@ function Billing() {
             <div className="flex items-center justify-between gap-2">
               <Label className="text-xs">Bill discount (₹)</Label>
               <Input
+                ref={discountRef}
                 type="number" min={0} value={billDiscount || ""}
                 onChange={(e) => setBillDiscount(Math.max(0, Number(e.target.value) || 0))}
                 className="w-28 h-9 text-right"
@@ -554,7 +578,7 @@ function Billing() {
       <ShareBillDialog info={shareInfo} onClose={() => setShareInfo(null)} />
 
       {/* Multiple products share this barcode — pick one */}
-      <Dialog open={!!matchPick} onOpenChange={(v) => !v && setMatchPick(null)}>
+      <Dialog open={!!matchPick} onOpenChange={(v) => { if (!v) { setMatchPick(null); setMatchPickScale(null); } }}>
         <DialogContent className="max-w-sm">
           <DialogHeader><DialogTitle>Select product</DialogTitle></DialogHeader>
           <DialogDescription>This barcode matches {matchPick?.length ?? 0} products — choose the right one.</DialogDescription>
@@ -562,7 +586,14 @@ function Billing() {
             {matchPick?.map((p) => (
               <button
                 key={p.id}
-                onClick={() => { addProduct(p); toast.success(`Added ${p.name}`); setMatchPick(null); }}
+                onClick={() => {
+                  if (matchPickScale != null && p.sold_by === "weight") {
+                    const kg = matchPickScale / 1000; addProduct(p, kg); toast.success(`Added ${p.name} (${kg.toFixed(3)} kg)`);
+                  } else if (matchPickScale != null) {
+                    const amount = matchPickScale / 100; addProduct(p, 1, amount); toast.success(`Added ${p.name} at ${inr(amount)}`);
+                  } else { addProduct(p); toast.success(`Added ${p.name}`); }
+                  setMatchPick(null); setMatchPickScale(null);
+                }}
                 className="w-full px-6 py-3 text-left hover:bg-accent flex items-center justify-between gap-3"
               >
                 <div className="min-w-0">
@@ -653,6 +684,7 @@ function PaymentDialog({
     },
   });
   const [redeemPts, setRedeemPts] = useState("");
+  const printOnEnter = useRef<(() => void) | null>(null);
   const maxRedeem = member.data ? Math.min(member.data.points, Math.floor(totals.grand / pointValue)) : 0;
   const redeem = Math.max(0, Math.min(Math.floor(Number(redeemPts) || 0), maxRedeem));
   const loyaltyDiscount = Math.round(redeem * pointValue * 100) / 100;
@@ -830,13 +862,10 @@ function PaymentDialog({
       if (!offline && (customerName.trim() || customerPhone.trim())) {
         try {
           const phone = customerPhone.trim();
-          const name = customerName.trim() || phone;
-          const existing = phone
-            ? await supabase.from("customers").select("id,name").eq("store_id", storeId).eq("phone", phone).maybeSingle()
-            : { data: null as { id: string; name: string } | null };
-          if (existing.data?.id) {
-            if (customerName.trim() && customerName.trim() !== existing.data.name) {
-              await supabase.from("customers").update({ name }).eq("id", existing.data.id);
+          const name = customerName.trim() || (phone.replace(/\D/g, "").length === 10 ? `Customer ${phone.replace(/\D/g, "").slice(-4)}` : phone);
+          if (creditCustomer?.id) {
+            if (customerName.trim() && customerName.trim() !== creditCustomer.name) {
+              await supabase.from("customers").update({ name }).eq("id", creditCustomer.id).eq("store_id", storeId);
             }
           } else {
             await supabase.from("customers").insert({ store_id: storeId, name, phone: phone || null });
@@ -859,9 +888,15 @@ function PaymentDialog({
     }
   };
 
+  printOnEnter.current = () => { void complete("print"); };
+
   return (
     <Dialog open={open} onOpenChange={(v) => !v && !loading && onClose()}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md" onKeyDown={(event) => {
+        if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement) && !event.defaultPrevented) {
+          event.preventDefault(); printOnEnter.current?.();
+        }
+      }}>
         <DialogHeader>
           <DialogTitle>Collect payment</DialogTitle>
           <DialogDescription>Total due <span className="font-semibold text-foreground">{inr(due)}</span></DialogDescription>

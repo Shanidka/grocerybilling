@@ -1,7 +1,7 @@
 // @ts-ignore bun built-in test runner (run: bun test ./src/lib/workflow-rules.test.ts)
 import { describe, expect, it } from "bun:test";
 import { parseScaleBarcode } from "./shop-settings";
-import { calculateBillTotals, expiryMonthToDate, parseCatalogCsv, sellingPriceForMargin, toggleReturnQuantity } from "./workflow-rules";
+import { calculateBillTotals, expectedDrawerCash, expiryMonthToDate, parseCatalogCsv, sellingPriceForMargin, toggleReturnQuantity } from "./workflow-rules";
 
 describe("scale labels", () => {
   it("decodes 20 and 99 labels as a product prefix and five-digit value", () => {
@@ -36,5 +36,11 @@ describe("purchase and catalog helpers", () => {
     expect(parseCatalogCsv('name,barcode\n"Tea, green","A""B"')).toEqual([
       { name: "Tea, green", barcode: 'A"B' },
     ]);
+  });
+});
+
+describe("cash drop reconciliation", () => {
+  it("subtracts expenses, manual payouts, and recorded drops from expected drawer cash", () => {
+    expect(expectedDrawerCash({ opening: 1000, cashSales: 2500, cashCollections: 200, cashExpenses: 300, manualPayouts: 50, cashDrops: 500 })).toBe(2850);
   });
 });

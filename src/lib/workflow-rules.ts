@@ -25,6 +25,10 @@ export function sellingPriceForMargin(cost: number, marginPct: number): number {
   return Math.round(cost * (1 + marginPct / 100) * 100) / 100;
 }
 
+export function expectedDrawerCash(values: { opening: number; cashSales: number; cashCollections: number; cashExpenses: number; manualPayouts: number; cashDrops: number }): number {
+  return values.opening + values.cashSales + values.cashCollections - values.cashExpenses - values.manualPayouts - values.cashDrops;
+}
+
 /** Convert an expiry entry such as 08/27 into the last day of that month. */
 export function expiryMonthToDate(value: string): string | null {
   const match = /^(0[1-9]|1[0-2])\/(\d{2})$/.exec(value.trim());
