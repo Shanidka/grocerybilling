@@ -812,6 +812,9 @@ export type Database = {
           purchased_on: string | null
           store_id: string | null
           supplier: string | null
+          supplier_discount_amount: number
+          supplier_discount_input: number
+          supplier_discount_mode: string
           supplier_id: string | null
           tax_total: number
           total: number
@@ -828,6 +831,9 @@ export type Database = {
           purchased_on?: string | null
           store_id?: string | null
           supplier?: string | null
+          supplier_discount_amount?: number
+          supplier_discount_input?: number
+          supplier_discount_mode?: string
           supplier_id?: string | null
           tax_total?: number
           total?: number
@@ -843,6 +849,9 @@ export type Database = {
           purchased_on?: string | null
           store_id?: string | null
           supplier?: string | null
+          supplier_discount_amount?: number
+          supplier_discount_input?: number
+          supplier_discount_mode?: string
           supplier_id?: string | null
           tax_total?: number
           total?: number
@@ -867,50 +876,62 @@ export type Database = {
       purchase_items: {
         Row: {
           batch_no: string | null
+          billing_name: string | null
           cost: number
           created_at: string
           entry_id: string
           expiry_date: string | null
           hsn: string | null
           id: string
+          invoice_discount_allocated: number
           line_total: number
           mrp: number | null
           name: string
           product_id: string | null
+          purchase_rate: number | null
           qty: number
+          supplier_discount: number
           tax_amount: number
           tax_pct: number
         }
         ComputedFields: never
         Insert: {
           batch_no?: string | null
+          billing_name?: string | null
           cost?: number
           created_at?: string
           entry_id: string
           expiry_date?: string | null
           hsn?: string | null
           id?: string
+          invoice_discount_allocated?: number
           line_total?: number
           mrp?: number | null
           name: string
           product_id?: string | null
+          purchase_rate?: number | null
           qty: number
+          supplier_discount?: number
           tax_amount?: number
           tax_pct?: number
         }
         Update: {
           batch_no?: string | null
+          billing_name?: string | null
           cost?: number
           created_at?: string
           entry_id?: string
           expiry_date?: string | null
           hsn?: string | null
           id?: string
+          invoice_discount_allocated?: number
           line_total?: number
           mrp?: number | null
           name?: string
           product_id?: string | null
+          purchase_rate?: number | null
           qty?: number
+          supplier_discount?: number
           tax_amount?: number
           tax_pct?: number
         }

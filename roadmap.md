@@ -33,3 +33,8 @@
 - [ ] Products: inline prices, CSV import/export, thermal shelf labels
 - [ ] Day Book: thermal Z-report and auditable cash drops
 - [ ] Credit: UPI-linked WhatsApp reminder and printed settlement slip
+- [ ] Supplier bill OCR: extract, review, match, and save supplier contact / address / GSTIN details
+- [ ] Purchase supplier discounts: invoice percentage or fixed amount plus item discount column and effective cost
+- [ ] Supplier billing-name aliases: persist names per supplier and reuse mappings on future uploads
+- [x] Dashboard Purchase Entry shortcut is included in the quick-action bar
+- [ ] Verify uploaded products are active, stock-adjusted, searchable, and refreshed in the billing screen

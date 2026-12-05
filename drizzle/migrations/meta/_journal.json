@@ -57,6 +57,13 @@
       "when": 1796269899356,
       "tag": "0007_include_cash_drops_in_close",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796439054054,
+      "tag": "0008_supplier_purchase_discounts_and_aliases",
+      "breakpoints": true
     }
   ]
 }
