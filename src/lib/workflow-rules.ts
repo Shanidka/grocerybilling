@@ -29,6 +29,42 @@ export function expectedDrawerCash(values: { opening: number; cashSales: number;
   return values.opening + values.cashSales + values.cashCollections - values.cashExpenses - values.manualPayouts - values.cashDrops;
 }
 
+export type SupplierDiscountLine = { qty: number; rate: number; itemDiscount: number };
+export type SupplierDiscountMode = "fixed" | "percent";
+
+/** Allocates an invoice-level discount after each line's item discount, without exceeding line value. */
+export function calculateSupplierDiscounts(lines: SupplierDiscountLine[], mode: SupplierDiscountMode, input: number) {
+  const bases = lines.map((line) => {
+    const gross = Math.max(0, Number(line.qty) * Number(line.rate));
+    const itemDiscount = Math.min(gross, Math.max(0, Number(line.itemDiscount) || 0));
+    return { gross, itemDiscount, invoiceBase: Math.max(0, gross - itemDiscount), qty: Math.max(0, Number(line.qty) || 0) };
+  });
+  const invoiceBaseTotal = Math.round(bases.reduce((sum, line) => sum + line.invoiceBase, 0) * 100) / 100;
+  const requested = mode === "percent"
+    ? Math.round(invoiceBaseTotal * Math.min(100, Math.max(0, Number(input) || 0))) / 100
+    : Math.round(Math.max(0, Number(input) || 0) * 100) / 100;
+  const invoiceDiscount = Math.min(invoiceBaseTotal, requested);
+  let allocated = 0;
+  const results = bases.map((line, index) => {
+    const invoiceDiscountAllocated = index === bases.length - 1
+      ? Math.round((invoiceDiscount - allocated) * 100) / 100
+      : invoiceBaseTotal > 0 ? Math.round(invoiceDiscount * line.invoiceBase / invoiceBaseTotal * 100) / 100 : 0;
+    allocated += invoiceDiscountAllocated;
+    const finalBase = Math.max(0, Math.round((line.invoiceBase - invoiceDiscountAllocated) * 100) / 100);
+    return {
+      itemDiscount: line.itemDiscount,
+      invoiceDiscountAllocated,
+      finalBase,
+      effectiveRate: line.qty > 0 ? Math.round((finalBase / line.qty) * 10_000) / 10_000 : 0,
+    };
+  });
+  return {
+    invoiceDiscount: Math.round(invoiceDiscount * 100) / 100,
+    itemDiscountTotal: Math.round(bases.reduce((sum, line) => sum + line.itemDiscount, 0) * 100) / 100,
+    lines: results,
+  };
+}
+
 /** Convert an expiry entry such as 08/27 into the last day of that month. */
 export function expiryMonthToDate(value: string): string | null {
   const match = /^(0[1-9]|1[0-2])\/(\d{2})$/.exec(value.trim());
@@ -71,7 +107,7 @@ export function parseCatalogCsv(text: string): Record<string, string>[] {
   });
 }
 
-export function toCatalogCsv(products: Record<string, string | number | null>[], columns: string[]): string {
-  const quote = (value: string | number | null) => `"${String(value ?? "").replaceAll('"', '""')}"`;
+export function toCatalogCsv(products: Array<Record<string, unknown>>, columns: string[]): string {
+  const quote = (value: unknown) => `"${String(value ?? "").replaceAll('"', '""')}"`;
   return [columns.join(","), ...products.map((product) => columns.map((column) => quote(product[column] ?? "")).join(","))].join("\r\n");
 }

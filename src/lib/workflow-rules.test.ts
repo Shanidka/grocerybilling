@@ -1,7 +1,7 @@
 // @ts-ignore bun built-in test runner (run: bun test ./src/lib/workflow-rules.test.ts)
 import { describe, expect, it } from "bun:test";
 import { parseScaleBarcode } from "./shop-settings";
-import { calculateBillTotals, expectedDrawerCash, expiryMonthToDate, parseCatalogCsv, sellingPriceForMargin, toggleReturnQuantity } from "./workflow-rules";
+import { calculateBillTotals, calculateSupplierDiscounts, expectedDrawerCash, expiryMonthToDate, parseCatalogCsv, sellingPriceForMargin, toggleReturnQuantity } from "./workflow-rules";
 
 describe("scale labels", () => {
   it("decodes 20 and 99 labels as a product prefix and five-digit value", () => {
@@ -42,5 +42,26 @@ describe("purchase and catalog helpers", () => {
 describe("cash drop reconciliation", () => {
   it("subtracts expenses, manual payouts, and recorded drops from expected drawer cash", () => {
     expect(expectedDrawerCash({ opening: 1000, cashSales: 2500, cashCollections: 200, cashExpenses: 300, manualPayouts: 50, cashDrops: 500 })).toBe(2850);
+  });
+});
+
+describe("supplier purchase discounts", () => {
+  const lines = [
+    { qty: 2, rate: 100, itemDiscount: 20 },
+    { qty: 1, rate: 200, itemDiscount: 0 },
+  ];
+
+  it("caps and allocates fixed invoice discounts after item discounts", () => {
+    const result = calculateSupplierDiscounts(lines, "fixed", 38);
+    expect(result.invoiceDiscount).toBe(38);
+    expect(result.itemDiscountTotal).toBe(20);
+    expect(result.lines.map((line) => [line.invoiceDiscountAllocated, line.effectiveRate])).toEqual([[18, 81], [20, 180]]);
+  });
+
+  it("calculates percent discounts and never exceeds the remaining invoice amount", () => {
+    const result = calculateSupplierDiscounts(lines, "percent", 15);
+    expect(result.invoiceDiscount).toBe(57);
+    expect(result.lines.map((line) => line.invoiceDiscountAllocated)).toEqual([27, 30]);
+    expect(calculateSupplierDiscounts(lines, "fixed", 999).invoiceDiscount).toBe(380);
   });
 });

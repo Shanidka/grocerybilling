@@ -199,10 +199,14 @@ function ProductsPage() {
   };
 
   const updateDraft = (p: ProductRow, field: "selling" | "mrp" | "min", value: string) => {
-    setPriceDrafts((previous) => ({
-      ...previous,
-      [p.id]: { selling: fieldValue(p, "selling"), mrp: fieldValue(p, "mrp"), min: fieldValue(p, "min"), ...previous[p.id], [field]: value },
-    }));
+    setPriceDrafts((previous) => {
+      const current = previous[p.id] ?? {
+        selling: String(p.sold_by === "weight" ? p.price_per_kg : p.selling_price),
+        mrp: String(p.mrp),
+        min: String(p.min_qty),
+      };
+      return { ...previous, [p.id]: { ...current, [field]: value } };
+    });
   };
 
   const saveInline = async (p: ProductRow, field: "selling" | "mrp" | "min") => {
@@ -212,10 +216,12 @@ function ProductsPage() {
       toast.error("Enter a valid non-negative amount");
       return;
     }
-    const column = field === "selling" ? (p.sold_by === "weight" ? "price_per_kg" : "selling_price") : field === "mrp" ? "mrp" : "min_qty";
     const previousValue = field === "selling" ? (p.sold_by === "weight" ? p.price_per_kg : p.selling_price) : field === "mrp" ? p.mrp : p.min_qty;
     if (value === Number(previousValue)) return;
-    const { error } = await supabase.from("products").update({ [column]: value }).eq("id", p.id).eq("store_id", storeId);
+    const update = field === "selling"
+      ? p.sold_by === "weight" ? { price_per_kg: value } : { selling_price: value }
+      : field === "mrp" ? { mrp: value } : { min_qty: value };
+    const { error } = await supabase.from("products").update(update).eq("id", p.id).eq("store_id", storeId);
     if (error) return toast.error(error.message);
     void logActivity("products", "update", `Changed ${field} for ${p.name} to ${value}`, { entityId: p.id, details: { field, value } });
     toast.success(`${field === "min" ? "Minimum stock" : field === "selling" ? "Selling price" : "MRP"} updated`);

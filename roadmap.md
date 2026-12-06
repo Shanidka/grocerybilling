@@ -1,4 +1,5 @@
 # Roadmap
+- [ ] Fix the latest build errors before resuming the in-progress workflow enhancements
 - [x] Print bills in-app (Complete / Complete & Print / Complete & Share), print from bill history
 - [x] Choose bill save folder (Chrome/Edge)
 - [x] WhatsApp share to entered phone

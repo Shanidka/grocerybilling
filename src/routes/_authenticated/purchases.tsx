@@ -269,6 +269,8 @@ function PurchaseEntryDialog({ open, onOpenChange, prefill, suppliersList, produ
           tax_pct: String(it.tax_pct ?? ""),
           tax_amount: String(calcTaxAmount(qty, cost, taxPct)),
           barcode: it.barcode ?? p?.barcode ?? "",
+          batch_no: "",
+          expiry_mm_yy: "",
         };
       });
       setItems((prev) => [...prev, ...matched]);
